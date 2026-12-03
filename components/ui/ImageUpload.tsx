@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import { Button } from "./button";
@@ -11,6 +11,8 @@ type BaseImageUploadProps = {
   placeholder?: string;
   className?: string;
   maxImages?: number;
+  /** Inject a File from outside (e.g. live-preview capture) into the local preview slot. */
+  injectFile?: File | null;
 };
 
 type SingleImageUploadProps = BaseImageUploadProps & {
@@ -58,6 +60,7 @@ const ImageUpload = (props: ImageUploadProps) => {
     placeholder: placeholderProp,
     className = "",
     maxImages = 10,
+    injectFile = null,
   } = props;
 
   const placeholder = placeholderProp ?? tUtils("dropFile");
@@ -73,6 +76,24 @@ const ImageUpload = (props: ImageUploadProps) => {
   useEffect(() => {
     setRemoteImages(createInitialItems(value));
   }, [value]);
+
+  useEffect(() => {
+    if (!injectFile || isMultiple) return;
+    const url = URL.createObjectURL(injectFile);
+    setLocalImages((prev) => {
+      prev.forEach((item) => {
+        if (item.origin === "local") URL.revokeObjectURL(item.url);
+      });
+      return [
+        {
+          id: `inject-${injectFile.name}-${injectFile.size}-${injectFile.lastModified}`,
+          url,
+          origin: "local" as const,
+          file: injectFile,
+        },
+      ];
+    });
+  }, [injectFile, isMultiple]);
 
   const images = useMemo(() => {
     if (isMultiple) {
@@ -103,8 +124,14 @@ const ImageUpload = (props: ImageUploadProps) => {
     }
   };
 
-  // Fix: Call onChange in useEffect to avoid updating parent during render
+  // Skip the initial empty emit so parent File state (e.g. capture inject) is not wiped.
+  const hasEmittedLocalRef = useRef(false);
   useEffect(() => {
+    if (!hasEmittedLocalRef.current && localImages.length === 0) {
+      hasEmittedLocalRef.current = true;
+      return;
+    }
+    hasEmittedLocalRef.current = true;
     emitChange(localImages);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localImages]);

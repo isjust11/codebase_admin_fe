@@ -1841,6 +1841,8 @@
     "descriptionPlaceholder": "Mô tả ngắn cho khách chọn mẫu",
     "type": "Loại",
     "thumbnail": "Ảnh thumbnail",
+    "captureThumbnail": "Capture",
+    "captureThumbnailHint": "Dùng nút Capture trên Live preview để chụp màn hình thiệp làm thumbnail.",
     "status": "Trạng thái",
     "actions": "Thao tác",
     "edit": "Chỉnh sửa",

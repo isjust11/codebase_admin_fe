@@ -39,9 +39,14 @@ export function decrypt(data: string) {
 
 export const mergeImageUrl = (relativeUrl: string): string => {
   if (!relativeUrl) return '';
-  
-  // Nếu URL đã là absolute URL thì không cần merge
-  if (relativeUrl.startsWith('http://') || relativeUrl.startsWith('https://')) {
+
+  // Absolute / browser-local URLs — do not prefix storage host
+  if (
+    relativeUrl.startsWith('http://') ||
+    relativeUrl.startsWith('https://') ||
+    relativeUrl.startsWith('blob:') ||
+    relativeUrl.startsWith('data:')
+  ) {
     return relativeUrl;
   }
 

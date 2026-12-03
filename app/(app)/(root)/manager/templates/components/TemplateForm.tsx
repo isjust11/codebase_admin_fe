@@ -278,6 +278,7 @@ export default function TemplateForm() {
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [injectedThumbnail, setInjectedThumbnail] = useState<File | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [status, setStatus] = useState('DRAFT');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -856,10 +857,15 @@ export default function TemplateForm() {
                       }}
                     />
                   </FormField>
-                  <FormField label={t('thumbnail')}>
+                  <FormField label={t('thumbnail')} hint={t('captureThumbnailHint')}>
                     <ImageUpload
                       value={formData.thumbnailUrl}
-                      onChange={(file) => setSelectedFile(Array.isArray(file) ? file[0] : file)}
+                      injectFile={injectedThumbnail}
+                      onChange={(file) => {
+                        const next = Array.isArray(file) ? file[0] : file;
+                        setSelectedFile(next);
+                        if (!next) setInjectedThumbnail(null);
+                      }}
                     />
                   </FormField>
                 </div>
@@ -1572,6 +1578,19 @@ export default function TemplateForm() {
               title={formData.name || 'Live preview'}
               slug={formData.slug.trim() || 'preview'}
               data={previewData}
+              captureLabel={t('captureThumbnail')}
+              onCapture={(file) => {
+                // Keep File for upload on save; injectFile drives ImageUpload preview (blob: URL is display-only).
+                setSelectedFile(file);
+                setInjectedThumbnail(file);
+                setFormData((prev) => {
+                  if (prev.thumbnailUrl.startsWith('blob:')) {
+                    URL.revokeObjectURL(prev.thumbnailUrl);
+                  }
+                  // Clear remote value so local inject preview takes precedence cleanly.
+                  return { ...prev, thumbnailUrl: '' };
+                });
+              }}
             />
           </div>
         </aside>

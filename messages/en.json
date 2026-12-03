@@ -1798,6 +1798,8 @@
     "descriptionPlaceholder": "Short description shown to hosts",
     "type": "Type",
     "thumbnail": "Thumbnail",
+    "captureThumbnail": "Capture",
+    "captureThumbnailHint": "Use Capture on Live preview to snapshot the invite as the catalog thumbnail.",
     "status": "Status",
     "actions": "Actions",
     "edit": "Edit",

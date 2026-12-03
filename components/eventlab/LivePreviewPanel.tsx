@@ -2,13 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildCaptureMessage,
   buildLivePreviewMessage,
+  dataUrlToFile,
   getLivePreviewHostUrl,
+  isLivePreviewCaptureResult,
   isLivePreviewReady,
   type LivePreviewPayload,
 } from '@/lib/live-preview';
-import { RefreshCw, Smartphone } from 'lucide-react';
+import { Camera, RefreshCw, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { toast } from 'sonner';
 
 type Props = {
   templateId: string;
@@ -16,6 +20,9 @@ type Props = {
   slug?: string;
   data: Record<string, unknown>;
   className?: string;
+  /** When set, shows Capture and returns a PNG File of the host preview. */
+  onCapture?: (file: File) => void;
+  captureLabel?: string;
 };
 
 /**
@@ -28,12 +35,20 @@ export default function LivePreviewPanel({
   slug,
   data,
   className = '',
+  onCapture,
+  captureLabel = 'Capture',
 }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [capturing, setCapturing] = useState(false);
   const previewUrl = useMemo(() => getLivePreviewHostUrl(), []);
+  const captureWaiterRef = useRef<{
+    resolve: (dataUrl: string) => void;
+    reject: (err: Error) => void;
+    timer: number;
+  } | null>(null);
 
   const payload: LivePreviewPayload = useMemo(
     () => ({
@@ -61,12 +76,37 @@ export default function LivePreviewPanel({
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (!isLivePreviewReady(event.data)) return;
-      setReady(true);
-      postPayload();
+      if (isLivePreviewReady(event.data)) {
+        setReady(true);
+        postPayload();
+        return;
+      }
+      if (!isLivePreviewCaptureResult(event.data)) return;
+      const waiter = captureWaiterRef.current;
+      if (!waiter) return;
+      window.clearTimeout(waiter.timer);
+      captureWaiterRef.current = null;
+      const raw = event.data.dataUrl;
+      const dataUrl = typeof raw === 'string' ? raw.trim() : '';
+      if (event.data.error || !dataUrl) {
+        waiter.reject(
+          new Error(
+            (typeof event.data.error === 'string' && event.data.error) ||
+              'Capture failed — Host không trả dataUrl (deploy lại wedding-invite /preview)',
+          ),
+        );
+        return;
+      }
+      waiter.resolve(dataUrl);
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      if (captureWaiterRef.current) {
+        window.clearTimeout(captureWaiterRef.current.timer);
+        captureWaiterRef.current = null;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -77,6 +117,55 @@ export default function LivePreviewPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payload, ready]);
 
+  const handleCapture = async () => {
+    if (!onCapture) return;
+    const win = iframeRef.current?.contentWindow;
+    if (!win || !ready) {
+      toast.error('Preview chưa sẵn sàng để capture');
+      return;
+    }
+    if (captureWaiterRef.current) return;
+
+    setCapturing(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          captureWaiterRef.current = null;
+          reject(new Error('Capture timeout — kiểm tra Host /preview đã deploy chưa'));
+        }, 15000);
+        captureWaiterRef.current = { resolve, reject, timer };
+        try {
+          win.postMessage(buildCaptureMessage(), '*');
+        } catch (err) {
+          window.clearTimeout(timer);
+          captureWaiterRef.current = null;
+          reject(err instanceof Error ? err : new Error('postMessage failed'));
+        }
+      });
+
+      const slugSafe = (slug || templateId || 'template')
+        .trim()
+        .replace(/[^a-zA-Z0-9-_]+/g, '-')
+        .replace(/^-|-$/g, '') || 'template';
+      if (!dataUrl.startsWith('data:image/')) {
+        throw new Error(
+          `Host trả về dataUrl không hợp lệ (${dataUrl.slice(0, 48) || typeof dataUrl}). Cần Host /preview đã có handler Capture.`,
+        );
+      }
+      const ext = dataUrl.startsWith('data:image/jpeg') ? 'jpg' : 'png';
+      const file = dataUrlToFile(dataUrl, `${slugSafe}-thumbnail.${ext}`);
+      if (!file.size) {
+        throw new Error('File capture rỗng');
+      }
+      onCapture(file);
+      toast.success('Đã capture làm ảnh thumbnail');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Capture thất bại');
+    } finally {
+      setCapturing(false);
+    }
+  };
+
   return (
     <div className={`flex flex-col items-center ${className}`}>
       <div className="mb-3 flex w-full max-w-[340px] items-center justify-between gap-2">
@@ -84,19 +173,34 @@ export default function LivePreviewPanel({
           <Smartphone className="h-3.5 w-3.5" />
           Live preview
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 px-2 text-xs"
-          onClick={() => {
-            setReady(false);
-            setReloadKey((k) => k + 1);
-          }}
-        >
-          <RefreshCw className="mr-1 h-3 w-3" />
-          Reload
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {onCapture ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs"
+              disabled={!ready || capturing}
+              onClick={() => void handleCapture()}
+            >
+              <Camera className="mr-1 h-3 w-3" />
+              {capturing ? '…' : captureLabel}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-xs"
+            onClick={() => {
+              setReady(false);
+              setReloadKey((k) => k + 1);
+            }}
+          >
+            <RefreshCw className="mr-1 h-3 w-3" />
+            Reload
+          </Button>
+        </div>
       </div>
 
       <div
