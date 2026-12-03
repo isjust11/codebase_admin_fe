@@ -1,15 +1,17 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
-import { RotateCcw, Upload } from 'lucide-react';
+import { Library, Pause, Play, RotateCcw, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn, mergeImageUrl } from '@/lib/utils';
 import { uploadFile } from '@/services/media-api';
+import { getPublicMusicLibrary } from '@/services/manager-api';
 import type { InviteEffect } from '@/types/invite-effect';
+import type { PublicMusicTrack } from '@/types/music-library';
 
 type Theme = Record<string, unknown>;
 type Choice = 'follow' | 'on' | 'off';
@@ -90,6 +92,10 @@ export default function EventEffectsPanel({
 }) {
   const t = useTranslations('EventPage.effects');
   const musicInputRef = useRef<HTMLInputElement>(null);
+  const previewRef = useRef<HTMLAudioElement | null>(null);
+  const [tracks, setTracks] = useState<PublicMusicTrack[]>([]);
+  const [loadingTracks, setLoadingTracks] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
   const fallback: Array<Pick<InviteEffect, 'slug' | 'themeKey' | 'name' | 'kind' | 'defaultEnabled'>> = [
     { slug: 'envelope', themeKey: 'effectEnvelope', name: t('fallback.envelope'), kind: 'gate', defaultEnabled: true },
@@ -125,7 +131,60 @@ export default function EventEffectsPanel({
   const ownMusicUrl = typeof overrides.musicUrl === 'string' ? overrides.musicUrl : '';
   const templateMusicUrl = typeof templateTheme.musicUrl === 'string' ? templateTheme.musicUrl : '';
   const effectiveMusicUrl = ownMusicUrl || templateMusicUrl;
+  const selectedTrackId = tracks.find((track) => track.url === effectiveMusicUrl)?.id ?? null;
   const scrollOn = scroll ? resolveFlag(merged[scroll.themeKey], scroll.defaultEnabled) : false;
+
+  const loadTracks = async () => {
+    setLoadingTracks(true);
+    try {
+      setTracks(await getPublicMusicLibrary());
+    } catch {
+      setTracks([]);
+    } finally {
+      setLoadingTracks(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadTracks();
+    return () => {
+      previewRef.current?.pause();
+      previewRef.current = null;
+    };
+  }, []);
+
+  const stopPreview = () => {
+    previewRef.current?.pause();
+    previewRef.current = null;
+    setPreviewId(null);
+  };
+
+  const togglePreview = async (track: PublicMusicTrack) => {
+    if (previewId === track.id) {
+      stopPreview();
+      return;
+    }
+    stopPreview();
+    const audio = new Audio(mergeImageUrl(track.url));
+    previewRef.current = audio;
+    setPreviewId(track.id);
+    try {
+      await audio.play();
+      audio.onended = () => setPreviewId(null);
+    } catch {
+      setPreviewId(null);
+      toast.error(t('musicPreviewError'));
+    }
+  };
+
+  const pickTrack = (track: PublicMusicTrack) => {
+    stopPreview();
+    const next: Theme = { ...overrides, musicUrl: track.url };
+    if (music && choiceOf(overrides, music.themeKey) === 'off') {
+      next[music.themeKey] = true;
+    }
+    onChange(next);
+  };
 
   return (
     <section className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:col-span-2">
@@ -172,6 +231,70 @@ export default function EventEffectsPanel({
           </div>
           {musicOn ? (
             <>
+              <div className="rounded-lg border border-stone-200 bg-white p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-stone-800">
+                    <Library className="h-4 w-4 text-stone-500" />
+                    {t('musicLibrary')}
+                  </div>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => void loadTracks()}>
+                    {t('musicLibraryRefresh')}
+                  </Button>
+                </div>
+                <p className="mb-3 text-xs text-stone-500">{t('musicLibraryHint')}</p>
+                {loadingTracks ? (
+                  <p className="py-6 text-center text-sm text-stone-500">{t('musicLibraryLoading')}</p>
+                ) : tracks.length === 0 ? (
+                  <p className="rounded-md bg-stone-50 px-3 py-5 text-center text-sm text-stone-500">
+                    {t('musicLibraryEmpty')}
+                  </p>
+                ) : (
+                  <ul className="max-h-64 space-y-1 overflow-y-auto">
+                    {tracks.map((track) => {
+                      const selected = selectedTrackId === track.id;
+                      const previewing = previewId === track.id;
+                      return (
+                        <li key={track.id}>
+                          <div
+                            className={cn(
+                              'flex items-center gap-2 rounded-lg px-2 py-2 transition',
+                              selected ? 'bg-stone-900 text-white' : 'bg-stone-50 hover:bg-stone-100',
+                            )}
+                          >
+                            <button
+                              type="button"
+                              aria-label={previewing ? t('musicStopPreview') : t('musicPreview')}
+                              onClick={() => void togglePreview(track)}
+                              className={cn(
+                                'grid h-9 w-9 shrink-0 place-items-center rounded-md',
+                                selected ? 'bg-white/15 text-white' : 'bg-white text-stone-700',
+                              )}
+                            >
+                              {previewing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => pickTrack(track)}
+                              className="min-w-0 flex-1 py-1 text-left"
+                            >
+                              <span className="block truncate text-sm font-medium">{track.name}</span>
+                              {track.mood ? (
+                                <span className={cn('block text-xs', selected ? 'text-white/70' : 'text-stone-500')}>
+                                  {track.mood}
+                                </span>
+                              ) : null}
+                            </button>
+                            {selected ? (
+                              <span className="pr-2 text-xs font-semibold">{t('musicSelected')}</span>
+                            ) : null}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={musicInputRef}
@@ -185,6 +308,7 @@ export default function EventEffectsPanel({
                     try {
                       toast.info(t('musicUploading'), { id: 'event-music' });
                       const uploaded = await uploadFile(file);
+                      stopPreview();
                       set('musicUrl', uploaded.url || uploaded.publicRelativePath || '');
                       toast.success(t('musicUploaded'), { id: 'event-music' });
                     } catch {
@@ -197,7 +321,15 @@ export default function EventEffectsPanel({
                   {t('musicUpload')}
                 </Button>
                 {ownMusicUrl ? (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => set('musicUrl', undefined)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      stopPreview();
+                      set('musicUrl', undefined);
+                    }}
+                  >
                     {t('musicUseTemplate')}
                   </Button>
                 ) : null}
@@ -208,7 +340,13 @@ export default function EventEffectsPanel({
                 onChange={(e) => set('musicUrl', e.target.value.trim())}
               />
               <p className="text-xs text-stone-500">
-                {ownMusicUrl ? t('musicOwn') : templateMusicUrl ? t('musicFromTemplate') : t('musicNone')}
+                {ownMusicUrl
+                  ? selectedTrackId
+                    ? t('musicFromLibrary')
+                    : t('musicOwn')
+                  : templateMusicUrl
+                    ? t('musicFromTemplate')
+                    : t('musicNone')}
               </p>
               {effectiveMusicUrl ? <audio className="w-full" controls src={mergeImageUrl(effectiveMusicUrl)} /> : null}
             </>

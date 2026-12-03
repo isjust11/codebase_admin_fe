@@ -48,6 +48,34 @@ const STEPS = [
   { id: 3, key: 'review' },
 ] as const;
 
+/** Format API/ISO date for `<input type="datetime-local">` in the browser's local timezone (not UTC). */
+function toDatetimeLocalValue(value: string | Date | null | undefined): string {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Parse datetime-local wall time as local, then serialize to ISO UTC for the API. */
+function datetimeLocalToIso(value: string): string | undefined {
+  if (!value) return undefined;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
+/**
+ * ARRAY whose itemSchema is a single IMAGE field (e.g. album: [{ url }]) —
+ * render as multi-upload grid + gallery instead of one card per photo.
+ */
+function getImageGalleryItemKey(itemSchema: Record<string, any> | undefined): string | null {
+  if (!itemSchema || typeof itemSchema !== 'object') return null;
+  const entries = Object.entries(itemSchema);
+  if (entries.length !== 1) return null;
+  const [key, field] = entries[0];
+  return String(field?.type || '').toLowerCase() === 'image' ? key : null;
+}
+
 type TemplateItem = {
   id: string | number;
   name: string;
@@ -254,7 +282,7 @@ export default function EventForm() {
         slug: data.slug || '',
         type: data.type || 'EVENT',
         templateId: data.templateId?.id || data.templateId || data.template?.id || '',
-        eventDate: data.eventDate ? new Date(data.eventDate).toISOString().slice(0, 16) : '',
+        eventDate: toDatetimeLocalValue(data.eventDate),
         venue: data.venue || '',
         coverImageUrl: data.coverImageUrl || '',
         status: data.status || 'DRAFT',
@@ -301,6 +329,24 @@ export default function EventForm() {
       toast.success(t('messages.uploadSuccess'), { id: 'upload-image' });
     } catch {
       toast.error(t('messages.uploadError'), { id: 'upload-image' });
+    }
+  };
+
+  const handleDynamicImagesUpload = async (
+    files: File[] | null,
+    onUploadSuccess: (urls: string[]) => void,
+  ) => {
+    if (!files?.length) return;
+    try {
+      toast.info(t('messages.uploading'), { id: 'upload-images' });
+      const uploaded = await Promise.all(files.map((file) => uploadFile(file)));
+      const urls = uploaded
+        .map((item) => item.url || item.publicRelativePath || '')
+        .filter(Boolean);
+      onUploadSuccess(urls);
+      toast.success(t('messages.uploadSuccess'), { id: 'upload-images' });
+    } catch {
+      toast.error(t('messages.uploadError'), { id: 'upload-images' });
     }
   };
 
@@ -397,7 +443,7 @@ export default function EventForm() {
       const payload = {
         ...rest,
         coverImageUrl,
-        eventDate: formData.eventDate ? new Date(formData.eventDate).toISOString() : undefined,
+        eventDate: datetimeLocalToIso(formData.eventDate ?? ''),
       };
 
       if (id) {
@@ -450,7 +496,7 @@ export default function EventForm() {
                     onClick={() => setStep(index)}
                     className={cn(
                       'flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors',
-                      active && 'border-stone-900 bg-stone-900 text-white',
+                      active && 'border-teal-600 bg-teal-400 text-white',
                       done && !active && 'border-emerald-200 bg-emerald-50 text-emerald-900',
                       !active && !done && 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50',
                     )}
@@ -458,7 +504,7 @@ export default function EventForm() {
                     <span
                       className={cn(
                         'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-                        active && 'bg-white text-stone-900',
+                        active && 'bg-blue-600 text-white',
                         done && !active && 'bg-emerald-600 text-white',
                         !active && !done && 'bg-stone-100 text-stone-500',
                       )}
@@ -482,7 +528,7 @@ export default function EventForm() {
             <div className="grid max-w-3xl gap-5">
               <p className="text-sm text-stone-500">{t('steps.basicHint')}</p>
               <div>
-                <Label className="mb-1.5">{t('title')}</Label>
+                <Label className="mb-2">{t('title')}</Label>
                 <Input
                   value={formData.title}
                   onChange={(e) => setFormData({ ...formData, title: e.target.value })}
@@ -492,7 +538,7 @@ export default function EventForm() {
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <Label className="mb-1.5">{t('slug')}</Label>
+                  <Label className="mb-2">{t('slug')}</Label>
                   <Input
                     value={slugPreview}
                     readOnly
@@ -503,7 +549,7 @@ export default function EventForm() {
                   <p className="mt-1 text-xs text-stone-500">{t('slugHint', { slug: slugPreview || 'slug' })}</p>
                 </div>
                 <div>
-                  <Label className="mb-1.5">{t('eventDate')}</Label>
+                  <Label className="mb-2">{t('eventDate')}</Label>
                   <Input
                     type="datetime-local"
                     value={formData.eventDate}
@@ -512,7 +558,7 @@ export default function EventForm() {
                 </div>
               </div>
               <div>
-                <Label className="mb-1.5">{t('venue')}</Label>
+                <Label className="mb-2">{t('venue')}</Label>
                 <Input
                   value={formData.venue}
                   onChange={(e) => setFormData({ ...formData, venue: e.target.value })}
@@ -521,7 +567,7 @@ export default function EventForm() {
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <Label className="mb-1.5">{t('type')}</Label>
+                  <Label className="mb-2">{t('type')}</Label>
                   <Select
                     options={typeOptions}
                     value={formData.type as string}
@@ -534,7 +580,7 @@ export default function EventForm() {
                   />
                 </div>
                 <div>
-                  <Label className="mb-1.5">{t('status')}</Label>
+                  <Label className="mb-2">{t('status')}</Label>
                   <Select
                     options={statusOptions}
                     value={formData.status as string}
@@ -548,7 +594,7 @@ export default function EventForm() {
                 </div>
               </div>
               <div>
-                <Label className="mb-1.5">{t('cover')}</Label>
+                <Label className="mb-2">{t('cover')}</Label>
                 <ImageUpload
                   value={formData.coverImageUrl}
                   onChange={(file) => setSelectedFile(Array.isArray(file) ? file[0] : file)}
@@ -649,79 +695,112 @@ export default function EventForm() {
 
                     if (isArray) {
                       const arrayItems = Array.isArray(val) ? val : [];
+                      const galleryKey = getImageGalleryItemKey(schemaField.itemSchema);
+                      const galleryUrls = galleryKey
+                        ? arrayItems
+                            .map((item: any) =>
+                              typeof item === 'string' ? item : item?.[galleryKey] || '',
+                            )
+                            .filter(Boolean)
+                        : [];
+
                       return (
                         <div
                           key={fieldKey}
                           className="space-y-4 rounded-xl border border-stone-200 bg-stone-50/60 p-4 sm:col-span-2"
                         >
                           <Label className="text-base font-semibold text-stone-800">{fieldLabel}</Label>
-                          {arrayItems.map((item: any, itemIdx: number) => (
-                            <div key={itemIdx} className="relative rounded-lg border bg-white p-4 shadow-sm">
+                          {galleryKey ? (
+                            <ImageUpload
+                              multiple
+                              maxImages={40}
+                              value={galleryUrls}
+                              onChange={(files) => {
+                                void handleDynamicImagesUpload(files, (urls) => {
+                                  setEventField(fieldKey, [
+                                    ...arrayItems,
+                                    ...urls.map((url) => ({ [galleryKey]: url })),
+                                  ]);
+                                });
+                              }}
+                              onUrlsChange={(urls) => {
+                                setEventField(
+                                  fieldKey,
+                                  urls.map((url) => ({ [galleryKey]: url })),
+                                );
+                              }}
+                            />
+                          ) : (
+                            <>
+                              {arrayItems.map((item: any, itemIdx: number) => (
+                                <div key={itemIdx} className="relative rounded-lg border bg-white p-4 shadow-sm">
+                                  <button
+                                    type="button"
+                                    className="absolute right-2 top-2 text-red-500"
+                                    onClick={() => {
+                                      const next = [...arrayItems];
+                                      next.splice(itemIdx, 1);
+                                      setEventField(fieldKey, next);
+                                    }}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </button>
+                                  <div className="grid gap-3 sm:grid-cols-2">
+                                    {Object.entries(schemaField.itemSchema || {}).map(
+                                      ([subKey, subField]: [string, any]) => (
+                                        <div key={subKey}>
+                                          <Label className="mb-1 block text-xs">
+                                            {subField.labelVi || subField.labelEn || subKey}
+                                          </Label>
+                                          {subField.type?.toLowerCase() === 'image' ? (
+                                            <ImageUpload
+                                              value={item[subKey] || ''}
+                                              onChange={(file) => {
+                                                handleDynamicImageUpload(
+                                                  Array.isArray(file) ? file[0] : file,
+                                                  (url) => {
+                                                    const next = [...arrayItems];
+                                                    next[itemIdx] = { ...next[itemIdx], [subKey]: url };
+                                                    setEventField(fieldKey, next);
+                                                  },
+                                                );
+                                              }}
+                                            />
+                                          ) : (
+                                            <Input
+                                              className="h-9 text-sm"
+                                              value={item[subKey] || ''}
+                                              onChange={(e) => {
+                                                const next = [...arrayItems];
+                                                next[itemIdx] = {
+                                                  ...next[itemIdx],
+                                                  [subKey]: e.target.value,
+                                                };
+                                                setEventField(fieldKey, next);
+                                              }}
+                                            />
+                                          )}
+                                        </div>
+                                      ),
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
                               <button
                                 type="button"
-                                className="absolute right-2 top-2 text-red-500"
+                                className="text-sm font-medium text-stone-700"
                                 onClick={() => {
-                                  const next = [...arrayItems];
-                                  next.splice(itemIdx, 1);
-                                  setEventField(fieldKey, next);
+                                  const empty: Record<string, any> = {};
+                                  Object.keys(schemaField.itemSchema || {}).forEach((k) => {
+                                    empty[k] = '';
+                                  });
+                                  setEventField(fieldKey, [...arrayItems, empty]);
                                 }}
                               >
-                                <X className="h-4 w-4" />
+                                + {t('addItem')} {fieldLabel}
                               </button>
-                              <div className="grid gap-3 sm:grid-cols-2">
-                                {Object.entries(schemaField.itemSchema || {}).map(
-                                  ([subKey, subField]: [string, any]) => (
-                                    <div key={subKey}>
-                                      <Label className="mb-1 block text-xs">
-                                        {subField.labelVi || subField.labelEn || subKey}
-                                      </Label>
-                                      {subField.type?.toLowerCase() === 'image' ? (
-                                        <ImageUpload
-                                          value={item[subKey] || ''}
-                                          onChange={(file) => {
-                                            handleDynamicImageUpload(
-                                              Array.isArray(file) ? file[0] : file,
-                                              (url) => {
-                                                const next = [...arrayItems];
-                                                next[itemIdx] = { ...next[itemIdx], [subKey]: url };
-                                                setEventField(fieldKey, next);
-                                              },
-                                            );
-                                          }}
-                                        />
-                                      ) : (
-                                        <Input
-                                          className="h-9 text-sm"
-                                          value={item[subKey] || ''}
-                                          onChange={(e) => {
-                                            const next = [...arrayItems];
-                                            next[itemIdx] = {
-                                              ...next[itemIdx],
-                                              [subKey]: e.target.value,
-                                            };
-                                            setEventField(fieldKey, next);
-                                          }}
-                                        />
-                                      )}
-                                    </div>
-                                  ),
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                          <button
-                            type="button"
-                            className="text-sm font-medium text-stone-700"
-                            onClick={() => {
-                              const empty: Record<string, any> = {};
-                              Object.keys(schemaField.itemSchema || {}).forEach((k) => {
-                                empty[k] = '';
-                              });
-                              setEventField(fieldKey, [...arrayItems, empty]);
-                            }}
-                          >
-                            + {t('addItem')} {fieldLabel}
-                          </button>
+                            </>
+                          )}
                         </div>
                       );
                     }
@@ -832,7 +911,7 @@ export default function EventForm() {
 
               {inviteUrl ? (
                 <div className="rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm">
-                  <div className="mb-1 flex items-center gap-1.5 font-medium text-stone-800">
+                  <div className="mb-1 flex items-center gap-2 font-medium text-stone-800">
                     <Share2 className="h-4 w-4" /> {t('publicInvite')}
                   </div>
                   <a

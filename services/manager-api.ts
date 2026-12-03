@@ -10,7 +10,7 @@ import { Category } from '@/types/category';
 import { DataSource, DataSourceTypeOption } from '@/types/data-source';
 import { Disease } from '@/types/disease';
 import { InviteEffect } from '@/types/invite-effect';
-import { MusicLibraryTrack } from '@/types/music-library';
+import { MusicLibraryTrack, PublicMusicTrack } from '@/types/music-library';
 
 
 // todo: api manager fooditem
@@ -503,6 +503,25 @@ export const getMusicLibraryTracks = async (params?: {
 }): Promise<{ data: MusicLibraryTrack[]; total: number; page: number; size: number; totalPages: number }> => {
   const response = await axiosInstance.get('/music-library', { params });
   return response.data ?? { data: [], total: 0, page: 1, size: 10, totalPages: 0 };
+};
+
+/** Active catalog without music-library permission — for event owners picking invite BGM. */
+export const getPublicMusicLibrary = async (): Promise<PublicMusicTrack[]> => {
+  const response = await axiosInstance.get('/public/music-library');
+  const rows = Array.isArray(response.data)
+    ? response.data
+    : Array.isArray(response.data?.data)
+      ? response.data.data
+      : [];
+  return rows
+    .map((row: Partial<PublicMusicTrack> & { slug?: string }) => {
+      const id = String(row.id || row.slug || '').trim();
+      const name = String(row.name || '').trim();
+      const url = String(row.url || '').trim();
+      if (!id || !name || !url) return null;
+      return { id, name, mood: String(row.mood || ''), url } satisfies PublicMusicTrack;
+    })
+    .filter((row: PublicMusicTrack | null): row is PublicMusicTrack => Boolean(row));
 };
 
 export const createMusicLibraryTrack = async (data: Partial<MusicLibraryTrack>): Promise<MusicLibraryTrack> => {
